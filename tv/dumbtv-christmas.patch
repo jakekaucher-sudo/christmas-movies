@@ -1,0 +1,740 @@
+diff --git a/launcher/AndroidManifest.xml b/launcher/AndroidManifest.xml
+index a555681..b83be77 100644
+--- a/launcher/AndroidManifest.xml
++++ b/launcher/AndroidManifest.xml
+@@ -13,6 +13,8 @@
+          hold this, and Filter uses it to restart a filter whose process was killed (#162).
+          A normal permission, granted at install, with no prompt. -->
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++    <!-- The weekly Christmas movie list (MovieNight.FEED). -->
++    <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.REORDER_TASKS"
+         android:maxSdkVersion="27" />
+ 
+@@ -57,6 +59,13 @@
+             android:screenOrientation="landscape"
+             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode" />
+ 
++        <activity
++            android:name=".ChristmasMovies"
++            android:exported="false"
++            android:excludeFromRecents="true"
++            android:screenOrientation="landscape"
++            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode" />
++
+         <activity
+             android:name=".IconPicker"
+             android:exported="false"
+diff --git a/launcher/install.sh b/launcher/install.sh
+index c4d3f44..e8535c5 100755
+--- a/launcher/install.sh
++++ b/launcher/install.sh
+@@ -104,6 +104,11 @@ install_apk() {
+ 
+ if [[ $mode == build ]]; then
+   build_apk
++elif [[ -n ${DUMBTV_APK:-} ]]; then
++  # A prebuilt local APK (e.g. a custom build made elsewhere): no download, no checksum.
++  APK=$DUMBTV_APK
++  [[ -f $APK ]] || { echo "error: DUMBTV_APK=$APK not found" >&2; exit 1; }
++  mode=build
+ else
+   mkdir -p build
+   APK=build/dumbtv-home-$VERSION.apk
+diff --git a/launcher/res/drawable/chip_movie.xml b/launcher/res/drawable/chip_movie.xml
+new file mode 100644
+index 0000000..5755be8
+--- /dev/null
++++ b/launcher/res/drawable/chip_movie.xml
+@@ -0,0 +1,14 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Christmas movie chip: a tree outline. The star is chip_movie_mark, drawn in the accent. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:strokeColor="#FFFFFFFF"
++        android:strokeWidth="1.8"
++        android:strokeLineCap="round"
++        android:strokeLineJoin="round"
++        android:pathData="M12,6.5l-4,5h2l-4,5h12l-4,-5h2zM12,16.5v3" />
++</vector>
+diff --git a/launcher/res/drawable/chip_movie_mark.xml b/launcher/res/drawable/chip_movie_mark.xml
+new file mode 100644
+index 0000000..91ff0a3
+--- /dev/null
++++ b/launcher/res/drawable/chip_movie_mark.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- The star of chip_movie. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M12,2.2l0.9,1.9l2,0.3l-1.5,1.4l0.4,2l-1.8,-1l-1.8,1l0.4,-2l-1.5,-1.4l2,-0.3z" />
++</vector>
+diff --git a/launcher/src/tv/dumbtv/home/ChristmasMovies.java b/launcher/src/tv/dumbtv/home/ChristmasMovies.java
+new file mode 100644
+index 0000000..4937280
+--- /dev/null
++++ b/launcher/src/tv/dumbtv/home/ChristmasMovies.java
+@@ -0,0 +1,149 @@
++package tv.dumbtv.home;
++
++import android.app.Activity;
++import android.app.ActivityOptions;
++import android.app.AlertDialog;
++import android.content.ActivityNotFoundException;
++import android.content.Intent;
++import android.graphics.drawable.StateListDrawable;
++import android.os.Bundle;
++import android.view.View;
++import android.view.ViewGroup;
++import android.view.Gravity;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import java.util.List;
++
++/**
++ * The Christmas movies chip: every holiday movie A to Z, under a letter heading each. OK on a
++ * title asks which of the installed streaming apps to look in (none asked when there is one).
++ */
++public final class ChristmasMovies extends Activity {
++    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
++    private List<String[]> services;
++    private Config cfg;
++
++    @Override
++    protected void onCreate(Bundle state) {
++        super.onCreate(state);
++        cfg = Config.get(this);
++        services = MovieNight.services(this);
++        // A newer weekly list redraws the screen once it lands.
++        MovieNight.refresh(this, () -> runOnUiThread(() -> {
++            if (!isDestroyed()) recreate();
++        }));
++
++        ScrollView scroll = new ScrollView(this);
++        scroll.setFocusable(false);
++        scroll.setVerticalScrollBarEnabled(false);
++        scroll.setBackgroundColor(0xFF0B1A12);
++        LinearLayout list = new LinearLayout(this);
++        list.setOrientation(LinearLayout.VERTICAL);
++        list.setPadding(dp(56), dp(40), dp(56), dp(40));
++        scroll.addView(list);
++
++        TextView title = Ui.text(this, 30, Ui.TEXT, Ui.LIGHT);
++        title.setText("\uD83C\uDF84 Christmas movies");
++        title.setPadding(dp(16), 0, 0, dp(6));
++        list.addView(title);
++
++        TextView sub = Ui.text(this, 14, Ui.MUTED, Ui.MEDIUM);
++        StringBuilder names = new StringBuilder();
++        for (String[] s : services) names.append(names.length() == 0 ? "" : " \u00B7 ").append(s[1]);
++        sub.setText(services.isEmpty()
++                ? "No streaming apps found on this TV"
++                : "Search your apps: " + names);
++        sub.setPadding(dp(16), 0, 0, dp(20));
++        list.addView(sub);
++
++        List<MovieNight.Movie> all = MovieNight.movies(this);
++        List<MovieNight.Movie> shown = MovieNight.playable(all, MovieNight.names(services));
++        if (shown != all) {
++            sub.setText(shown.size() + " streaming this week on your apps: " + names);
++        }
++        char letter = 0;
++        for (MovieNight.Movie movie : shown) {
++            String key = MovieNight.sortKey(movie.title);
++            char first = Character.toUpperCase(key.charAt(0));
++            if (first != letter) {
++                letter = first;
++                TextView head = Ui.text(this, 13, 0xFFE8B04A, Ui.MEDIUM);
++                head.setText(String.valueOf(letter));
++                head.setPadding(dp(16), dp(14), 0, dp(4));
++                list.addView(head);
++            }
++            list.addView(row(movie));
++        }
++
++        setContentView(scroll);
++    }
++
++    private View row(MovieNight.Movie movie) {
++        LinearLayout row = new LinearLayout(this);
++        row.setGravity(Gravity.CENTER_VERTICAL);
++        row.setFocusable(true);
++        row.setClickable(true);
++        row.setPadding(dp(16), dp(12), dp(16), dp(12));
++        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(640), WRAP);
++        lp.bottomMargin = dp(2);
++        row.setLayoutParams(lp);
++        TextView name = Ui.text(this, 17, Ui.TEXT, Ui.MEDIUM);
++        name.setText(movie.title);
++        row.addView(name, new LinearLayout.LayoutParams(0, WRAP, 1f));
++        if (!movie.on.isEmpty()) {
++            StringBuilder on = new StringBuilder();
++            for (String[] s : MovieNight.where(movie, services)) {
++                if (movie.on.contains(s[1])) on.append(on.length() == 0 ? "" : " \u00B7 ").append(s[1]);
++            }
++            TextView where = Ui.text(this, 13, Ui.MUTED, Ui.MEDIUM);
++            where.setText(on);
++            where.setPadding(0, 0, dp(14), 0);
++            row.addView(where);
++        }
++        TextView chevron = Ui.text(this, 16, Ui.MUTED, Ui.MEDIUM);
++        chevron.setText("\u203A");
++        row.addView(chevron);
++        StateListDrawable bg = new StateListDrawable();
++        bg.addState(new int[] {android.R.attr.state_focused},
++                Ui.round((cfg.accent() & 0x00FFFFFF) | 0x33000000, dp(10)));
++        bg.addState(new int[0], Ui.round(0x00000000, dp(10)));
++        row.setBackground(bg);
++        row.setOnClickListener(v -> choose(movie));
++        return row;
++    }
++
++    private void choose(MovieNight.Movie m) {
++        String movie = m.title;
++        List<String[]> services = MovieNight.where(m, this.services);
++        if (services.isEmpty()) {
++            Toast.makeText(this, "No streaming apps found on this TV", Toast.LENGTH_LONG).show();
++        } else if (services.size() == 1) {
++            open(movie, services.get(0));
++        } else {
++            CharSequence[] names = new CharSequence[services.size()];
++            for (int i = 0; i < names.length; i++) names[i] = services.get(i)[1];
++            new AlertDialog.Builder(this, Ui.DIALOG)
++                    .setTitle(movie)
++                    .setItems(names, (d, which) -> open(movie, services.get(which)))
++                    .show();
++        }
++    }
++
++    private void open(String movie, String[] app) {
++        MovieNight.Pick p = MovieNight.find(this, app, movie);
++        Toast.makeText(this, p.message, Toast.LENGTH_LONG).show();
++        try {
++            startActivity(p.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
++                    ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
++        } catch (ActivityNotFoundException | SecurityException e) {
++            Toast.makeText(this, R.string.could_not_open, Toast.LENGTH_SHORT).show();
++        }
++    }
++
++    private int dp(float v) {
++        return Ui.dp(this, v);
++    }
++}
+diff --git a/launcher/src/tv/dumbtv/home/Config.java b/launcher/src/tv/dumbtv/home/Config.java
+index 59e575f..01b306a 100644
+--- a/launcher/src/tv/dumbtv/home/Config.java
++++ b/launcher/src/tv/dumbtv/home/Config.java
+@@ -145,7 +145,10 @@ final class Config {
+     /** The Art button next to Options: paintings from art/ in the media folder, see ArtView. */
+     static final Choice ART = new Choice("art", "Art mode", "off",
+             new String[] {"off", "on"}, new String[] {"Off", "On"});
+-    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, POSITION, ORDER, ALL_APPS, LABELS, CLOCK, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK, TILE_STYLE, TILE_FILL, CHIPS, LIBRARY, ART};
++    /** A string of old-fashioned bulbs around every tile; the focused tile's twinkle. */
++    static final Choice LIGHTS = new Choice("lights", "Tile lights", "off",
++            new String[] {"off", "on"}, new String[] {"Off", "On"});
++    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, POSITION, ORDER, ALL_APPS, LABELS, CLOCK, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK, TILE_STYLE, TILE_FILL, LIGHTS, CHIPS, LIBRARY, ART};
+ 
+     /** Folder of wallpapers, next to home.conf, that Background › Image file rotates through. */
+     static final String WALLPAPERS = "wallpapers";
+diff --git a/launcher/src/tv/dumbtv/home/Home.java b/launcher/src/tv/dumbtv/home/Home.java
+index 895b8e1..752ab07 100644
+--- a/launcher/src/tv/dumbtv/home/Home.java
++++ b/launcher/src/tv/dumbtv/home/Home.java
+@@ -326,6 +326,7 @@ public final class Home extends Activity {
+         super.onResume();
+         resumed = true;
+         inFront = true;
++        MovieNight.refresh(this, null); // a file date check; fetches once a week
+         Guard.arrived(this);
+         Filter.wake(this);
+         cfg.refresh();
+@@ -772,6 +773,10 @@ public final class Home extends Activity {
+         under.leftMargin = dp(2);
+         when.addView(meter, under);
+         head.addView(when, new LinearLayout.LayoutParams(0, WRAP, 1f));
++        head.addView(chip("Surprise Christmas movie", R.drawable.chip_movie, R.drawable.chip_movie_mark,
++                v -> christmasMovie()));
++        head.addView(chip("Christmas movies A\u2013Z", R.drawable.chip_movie, R.drawable.chip_movie_mark,
++                v -> startActivity(new Intent(this, ChristmasMovies.class))));
+         artChip = chip(getString(R.string.art), R.drawable.chip_art, R.drawable.chip_art_mark,
+                 v -> startActivity(new Intent(this, ArtScreen.class)));
+         head.addView(artChip);
+@@ -1449,6 +1454,19 @@ public final class Home extends Activity {
+         else launch(new Intent(t.item.intent), null);
+     }
+ 
++    /** The Christmas movie chip: a random holiday movie, opened in a random installed app. */
++    private void christmasMovie() {
++        if (locked()) return;
++        MovieNight.refresh(this, null);
++        MovieNight.Pick p = MovieNight.pick(this);
++        if (p == null) {
++            Toast.makeText(this, "No streaming apps found for movie night", Toast.LENGTH_LONG).show();
++            return;
++        }
++        Toast.makeText(this, p.message, Toast.LENGTH_LONG).show();
++        launch(p.intent, p.pkg);
++    }
++
+     private void launch(Intent i, String pkg) {
+         if (Guard.AMAZON.equals(pkg)) Guard.pause();
+         try {
+diff --git a/launcher/src/tv/dumbtv/home/MovieNight.java b/launcher/src/tv/dumbtv/home/MovieNight.java
+new file mode 100644
+index 0000000..7576d60
+--- /dev/null
++++ b/launcher/src/tv/dumbtv/home/MovieNight.java
+@@ -0,0 +1,326 @@
++package tv.dumbtv.home;
++
++import android.app.SearchManager;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.PackageManager;
++import android.net.Uri;
++
++import java.io.BufferedReader;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.InputStreamReader;
++import java.io.OutputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++import java.util.Random;
++
++/**
++ * The Christmas movie chip: a random holiday movie in a random installed streaming app.
++ * Apps are asked, in order, for a search URL they claim, then ACTION_SEARCH; one that takes
++ * neither is just opened, and the toast names the movie to look for.
++ */
++final class MovieNight {
++    /** Holiday movies, A to Z by sort title (see sortKey). */
++    static final String[] MOVIES = {
++        "A Bad Moms Christmas",
++        "A Boy Called Christmas",
++        "A Charlie Brown Christmas",
++        "A Christmas Carol",
++        "A Christmas Prince",
++        "A Christmas Story",
++        "A Christmas Story Christmas",
++        "A Muppet Family Christmas",
++        "A Very Harold & Kumar Christmas",
++        "Arthur Christmas",
++        "Bad Santa",
++        "Black Christmas",
++        "Christmas with the Kranks",
++        "Daddy's Home 2",
++        "Deck the Halls",
++        "Die Hard",
++        "Elf",
++        "Ernest Saves Christmas",
++        "Falling for Christmas",
++        "Four Christmases",
++        "Fred Claus",
++        "Frosty the Snowman",
++        "Gremlins",
++        "Holiday Inn",
++        "Home Alone",
++        "Home Alone 2: Lost in New York",
++        "How the Grinch Stole Christmas",
++        "It's a Wonderful Life",
++        "Jack Frost",
++        "Jingle All the Way",
++        "Jingle Jangle: A Christmas Journey",
++        "Klaus",
++        "Krampus",
++        "Last Christmas",
++        "Love Actually",
++        "Mickey's Once Upon a Christmas",
++        "Miracle on 34th Street",
++        "National Lampoon's Christmas Vacation",
++        "Noelle",
++        "Office Christmas Party",
++        "Red One",
++        "Rise of the Guardians",
++        "Rudolph the Red-Nosed Reindeer",
++        "Santa Claus Is Comin' to Town",
++        "Scrooged",
++        "Spirited",
++        "The Christmas Chronicles",
++        "The Christmas Chronicles 2",
++        "The Family Stone",
++        "The Grinch",
++        "The Holdovers",
++        "The Holiday",
++        "The Muppet Christmas Carol",
++        "The Night Before",
++        "The Nightmare Before Christmas",
++        "The Polar Express",
++        "The Preacher's Wife",
++        "The Santa Clause",
++        "The Santa Clause 2",
++        "The Santa Clause 3: The Escape Clause",
++        "The Year Without a Santa Claus",
++        "Violent Night",
++        "While You Were Sleeping",
++        "White Christmas",
++    };
++
++    /** Package, display name, search URL prefix (null: ACTION_SEARCH, then just open it). */
++    static final String[][] APPS = {
++        {"com.netflix.ninja", "Netflix", "https://www.netflix.com/search?q="},
++        {"com.amazon.firetv.youtube", "YouTube", "https://www.youtube.com/results?search_query="},
++        {"com.google.android.youtube.tv", "YouTube", "https://www.youtube.com/results?search_query="},
++        {"com.amazon.firebat", "Prime Video", null},
++        {"com.amazon.avod", "Prime Video", null},
++        {"com.disney.disneyplus", "Disney+", null},
++        {"com.hulu.plus", "Hulu", null},
++        {"com.wbd.stream", "Max", null},
++        {"com.hbo.hbonow", "Max", null},
++        {"com.peacocktv.peacockandroid", "Peacock", null},
++        {"com.cbs.ott", "Paramount+", null},
++        {"com.tubitv", "Tubi", null},
++        {"tv.pluto.android", "Pluto TV", null},
++        {"com.plexapp.android", "Plex", null},
++        {"com.apple.atve.amazon.appletv", "Apple TV", null},
++    };
++
++    /**
++     * The weekly list: one movie a line, "Title | Service, Service", with service names as in
++     * APPS. A weekly job rewrites it from what each service is streaming now; the TV fetches
++     * it at most once a week and keeps the last good copy. Without one, MOVIES is used.
++     */
++    static final String FEED = "https://raw.githubusercontent.com/jakekaucher-sudo/christmas-movies/main/movies.txt";
++    static final String CACHE = "christmas-movies.txt";
++    private static final long WEEK_MS = 6L * 24 * 60 * 60 * 1000; // a day early, so a weekly push is never missed
++    private static volatile boolean fetching;
++
++    static final class Movie {
++        final String title;
++        /** Services carrying it this week; empty when unknown (the built-in list). */
++        final List<String> on;
++
++        Movie(String title, List<String> on) {
++            this.title = title;
++            this.on = on;
++        }
++    }
++
++    /** This week's list if one was fetched, else the built-in titles; A to Z either way. */
++    static List<Movie> movies(Context c) {
++        List<Movie> out = new ArrayList<>();
++        File f = new File(c.getFilesDir(), CACHE);
++        if (f.isFile()) {
++            try (InputStream in = new FileInputStream(f)) {
++                out = parse(in);
++            } catch (IOException e) {
++                out.clear();
++            }
++        }
++        if (out.isEmpty()) {
++            for (String m : MOVIES) out.add(new Movie(m, Collections.<String>emptyList()));
++        }
++        Collections.sort(out, (a, b) -> sortKey(a.title).compareTo(sortKey(b.title)));
++        return out;
++    }
++
++    static List<Movie> parse(InputStream in) throws IOException {
++        List<Movie> out = new ArrayList<>();
++        Set<String> seen = new HashSet<>();
++        BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
++        for (String line; (line = r.readLine()) != null; ) {
++            line = line.trim();
++            if (line.isEmpty() || line.startsWith("#")) continue;
++            int bar = line.indexOf('|');
++            String title = (bar < 0 ? line : line.substring(0, bar)).trim();
++            if (title.isEmpty() || !seen.add(title.toLowerCase(java.util.Locale.ROOT))) continue;
++            List<String> on = new ArrayList<>();
++            if (bar >= 0) {
++                for (String s : line.substring(bar + 1).split(",")) {
++                    if (!s.trim().isEmpty()) on.add(s.trim());
++                }
++            }
++            out.add(new Movie(title, on));
++        }
++        return out;
++    }
++
++    /**
++     * Fetches the list when the copy here is a week old (or missing), off the UI thread.
++     * changed runs on that thread after a new copy is saved.
++     */
++    static void refresh(Context c, Runnable changed) {
++        File f = new File(c.getFilesDir(), CACHE);
++        if (fetching || (f.isFile() && System.currentTimeMillis() - f.lastModified() < WEEK_MS)) return;
++        fetching = true;
++        new Thread(() -> {
++            HttpURLConnection http = null;
++            try {
++                http = (HttpURLConnection) new URL(FEED).openConnection();
++                http.setConnectTimeout(8000);
++                http.setReadTimeout(8000);
++                if (http.getResponseCode() != 200) return;
++                java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
++                try (InputStream in = http.getInputStream()) {
++                    byte[] buf = new byte[8192];
++                    for (int n; (n = in.read(buf)) > 0 && body.size() < 512 * 1024; ) body.write(buf, 0, n);
++                }
++                byte[] bytes = body.toByteArray();
++                if (parse(new java.io.ByteArrayInputStream(bytes)).isEmpty()) return;
++                File tmp = new File(c.getFilesDir(), CACHE + ".tmp");
++                try (OutputStream out = new FileOutputStream(tmp)) {
++                    out.write(bytes);
++                }
++                if (!tmp.renameTo(f)) return;
++                if (changed != null) changed.run();
++            } catch (IOException | RuntimeException e) {
++                // Offline or blocked: keep the last good copy and try again next time.
++            } finally {
++                if (http != null) http.disconnect();
++                fetching = false;
++            }
++        }, "christmas-movies").start();
++    }
++
++    /** Names of the installed services. */
++    static Set<String> names(List<String[]> services) {
++        Set<String> out = new HashSet<>();
++        for (String[] s : services) out.add(s[1]);
++        return out;
++    }
++
++    /** Movies this TV can play this week: listed on an installed service. All, if none are. */
++    static List<Movie> playable(List<Movie> all, Set<String> have) {
++        List<Movie> out = new ArrayList<>();
++        for (Movie m : all) {
++            for (String s : m.on) {
++                if (have.contains(s)) {
++                    out.add(m);
++                    break;
++                }
++            }
++        }
++        return out.isEmpty() ? all : out;
++    }
++
++    /** The installed services to look in for m: those carrying it, else every installed one. */
++    static List<String[]> where(Movie m, List<String[]> services) {
++        List<String[]> out = new ArrayList<>();
++        for (String[] s : services) if (m.on.contains(s[1])) out.add(s);
++        return out.isEmpty() ? services : out;
++    }
++
++    static final class Pick {
++        final Intent intent;
++        final String pkg, message;
++
++        Pick(Intent intent, String pkg, String message) {
++            this.intent = intent;
++            this.pkg = pkg;
++            this.message = message;
++        }
++    }
++
++    private static final Random RANDOM = new Random();
++    private static int lastMovie = -1;
++
++    static {
++        Arrays.sort(MOVIES, (a, b) -> sortKey(a).compareTo(sortKey(b)));
++    }
++
++    private MovieNight() {}
++
++    /** The known streaming services installed on this TV, one entry per service. */
++    static List<String[]> services(Context c) {
++        PackageManager pm = c.getPackageManager();
++        List<String[]> have = new ArrayList<>();
++        List<String> names = new ArrayList<>();
++        for (String[] a : APPS) {
++            if (names.contains(a[1])) continue;
++            if (open(pm, a[0]) != null) {
++                have.add(a);
++                names.add(a[1]);
++            }
++        }
++        return have;
++    }
++
++    /** Null when no known streaming app is installed. */
++    static Pick pick(Context c) {
++        List<String[]> have = services(c);
++        if (have.isEmpty()) return null;
++        List<Movie> movies = playable(movies(c), names(have));
++        int m;
++        do {
++            m = RANDOM.nextInt(movies.size());
++        } while (m == lastMovie && movies.size() > 1);
++        lastMovie = m;
++        List<String[]> in = where(movies.get(m), have);
++        return find(c, in.get(RANDOM.nextInt(in.size())), movies.get(m).title);
++    }
++
++    /** The movie in that app: its search URL, else ACTION_SEARCH, else the app itself. */
++    static Pick find(Context c, String[] app, String movie) {
++        PackageManager pm = c.getPackageManager();
++        String pkg = app[0];
++        if (app[2] != null) {
++            Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(app[2] + Uri.encode(movie))).setPackage(pkg);
++            if (claims(pm, view)) return new Pick(view, pkg, "\uD83C\uDF84 " + movie + " on " + app[1]);
++        }
++        Intent search = new Intent(Intent.ACTION_SEARCH).setPackage(pkg)
++                .putExtra(SearchManager.QUERY, movie);
++        if (claims(pm, search)) return new Pick(search, pkg, "\uD83C\uDF84 " + movie + " on " + app[1]);
++        return new Pick(open(pm, pkg), pkg, "\uD83C\uDF84 " + movie + ": search for it in " + app[1]);
++    }
++
++    /** Title for A to Z order: case folded, a leading The / A / An dropped. */
++    static String sortKey(String title) {
++        String t = title.toLowerCase(java.util.Locale.ROOT);
++        for (String article : new String[] {"the ", "a ", "an "}) {
++            if (t.startsWith(article)) return t.substring(article.length());
++        }
++        return t;
++    }
++
++    private static Intent open(PackageManager pm, String pkg) {
++        Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
++        return i != null ? i : pm.getLaunchIntentForPackage(pkg);
++    }
++
++    private static boolean claims(PackageManager pm, Intent i) {
++        return !pm.queryIntentActivities(i, 0).isEmpty();
++    }
++}
+diff --git a/launcher/src/tv/dumbtv/home/Tile.java b/launcher/src/tv/dumbtv/home/Tile.java
+index 9e17312..836adae 100644
+--- a/launcher/src/tv/dumbtv/home/Tile.java
++++ b/launcher/src/tv/dumbtv/home/Tile.java
+@@ -5,6 +5,7 @@ import android.graphics.Canvas;
+ import android.graphics.DashPathEffect;
+ import android.graphics.Paint;
+ import android.graphics.Path;
++import android.graphics.PathMeasure;
+ import android.graphics.Rect;
+ import android.graphics.RectF;
+ import android.graphics.drawable.Drawable;
+@@ -36,6 +37,14 @@ final class Tile extends View {
+     private final int accent;
+     private boolean moving;
+     private final AfterglowTile afterglow;
++    /** Tile lights: bulb centres along the card's edge, and the paints that draw them. */
++    private static final int[] BULBS = {0xFFFF3B3B, 0xFF3BE36A, 0xFF3B8CFF, 0xFFFFC83B, 0xFFFF4FD8, 0xFFFF8A2B};
++    private static final long TWINKLE_MS = 120;
++    private final boolean lights;
++    private float[] bulbs = new float[0];
++    private final Paint wire = new Paint(Paint.ANTI_ALIAS_FLAG);
++    private final Paint bulb = new Paint(Paint.ANTI_ALIAS_FLAG);
++    private final Runnable twinkle = this::invalidate;
+ 
+     Tile(Context c, Item item, String kind, CharSequence title, int cardW, int cardH,
+             String labels, int accent) {
+@@ -62,6 +71,10 @@ final class Tile extends View {
+         ring.setStrokeWidth(stroke);
+         ring.setColor(accent);
+         dot.setColor(0xFF34C759);
++        lights = "on".equals(Config.get(c).get(Config.LIGHTS));
++        wire.setStyle(Paint.Style.STROKE);
++        wire.setStrokeWidth(Ui.dp(c, 1.2f));
++        wire.setColor(0xCC0E2A14);
+         inner.setColor(Ui.TEXT);
+         inner.setTypeface(Ui.MEDIUM);
+         inner.setTextAlign(Paint.Align.CENTER);
+@@ -93,6 +106,7 @@ final class Tile extends View {
+         clip.reset();
+         clip.addRoundRect(card, radius, radius, Path.Direction.CW);
+         if (afterglow != null) afterglow.resize(cardW, cardH);
++        if (lights) placeBulbs();
+         setPivotX(cardW / 2f);
+         setPivotY(cardH / 2f);
+     }
+@@ -148,6 +162,7 @@ final class Tile extends View {
+             ring.setPathEffect(moving ? new DashPathEffect(new float[] {stroke * 3, stroke * 2}, 0) : null);
+             canvas.drawRoundRect(half, half, cardW - half, cardH - half, radius - half, radius - half, ring);
+         }
++        if (lights) drawLights(canvas);
+         if (moving) drawArrows(canvas);
+         boolean label = labelAlways || labelOnFocus && isFocused();
+         if (labelH > 0 && label) {
+@@ -155,6 +170,59 @@ final class Tile extends View {
+         }
+     }
+ 
++    /** Spaces the bulbs evenly along a rounded rect just inside the card's edge. */
++    private void placeBulbs() {
++        float inset = Ui.dp(getContext(), 5);
++        Path edge = new Path();
++        edge.addRoundRect(new RectF(inset, inset, cardW - inset, cardH - inset),
++                radius - inset / 2, radius - inset / 2, Path.Direction.CW);
++        PathMeasure pm = new PathMeasure(edge, true);
++        float len = pm.getLength();
++        int n = Math.max(8, Math.round(len / Ui.dp(getContext(), 20)));
++        bulbs = new float[n * 2];
++        float[] pos = new float[2];
++        for (int i = 0; i < n; i++) {
++            pm.getPosTan(len * i / n, pos, null);
++            bulbs[i * 2] = pos[0];
++            bulbs[i * 2 + 1] = pos[1];
++        }
++    }
++
++    /** The wire, then each bulb as a soft glow, a core and a glint; the focused tile twinkles. */
++    private void drawLights(Canvas canvas) {
++        int n = bulbs.length / 2;
++        if (n == 0) return;
++        float core = Ui.dp(getContext(), 3.2f), glow = core * 2.2f;
++        boolean live = isFocused() && !moving;
++        long t = live ? System.currentTimeMillis() / TWINKLE_MS : 0;
++        for (int i = 0; i < n; i++) {
++            int j = (i + 1) % n;
++            canvas.drawLine(bulbs[i * 2], bulbs[i * 2 + 1], bulbs[j * 2], bulbs[j * 2 + 1], wire);
++        }
++        for (int i = 0; i < n; i++) {
++            float x = bulbs[i * 2], y = bulbs[i * 2 + 1];
++            int color = BULBS[i % BULBS.length];
++            // A cheap hash of bulb and time step: about one bulb in five is dim at any moment.
++            boolean dim = live && ((i * 7919 + t * 31) % 5 == 0);
++            bulb.setColor(color);
++            bulb.setAlpha(dim ? 40 : 90);
++            canvas.drawCircle(x, y, glow, bulb);
++            bulb.setAlpha(dim ? 110 : 255);
++            canvas.drawCircle(x, y, core, bulb);
++            bulb.setColor(0xFFFFFFFF);
++            bulb.setAlpha(dim ? 60 : 170);
++            canvas.drawCircle(x - core * 0.35f, y - core * 0.35f, core * 0.35f, bulb);
++        }
++        removeCallbacks(twinkle);
++        if (live) postDelayed(twinkle, TWINKLE_MS);
++    }
++
++    @Override
++    protected void onDetachedFromWindow() {
++        removeCallbacks(twinkle);
++        super.onDetachedFromWindow();
++    }
++
+     private void drawLine(Canvas canvas, TextPaint paint, float x, float baseline) {
+         float room = cardW - Ui.dp(getContext(), 16);
+         CharSequence s = TextUtils.ellipsize(title, paint, room, TextUtils.TruncateAt.END);
