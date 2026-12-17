@@ -20,10 +20,15 @@ movie** button. A scheduled task rewrites it every week. To do that update:
    # Christmas movies streaming in the US, week of <date>. Title | services
    Elf | Max, Peacock
    ```
-   Service names spelled exactly as in step 1, joined by ", ". One line per movie.
+   Service names spelled exactly as in step 1, joined by ", ". One line per movie. Keep the
+   poster URL (third column, `Title | services | https://...`) of any title already in the
+   old file, so step 4 only looks up new titles.
 3. Sanity check before committing: every line has a ` | `, only those 12 service names
    appear, no duplicate titles, and the file has at least 100 lines. If the new list is less
    than half the size of the old one, keep the old one and say why.
-4. Commit to `main` ("movies: week of <date>, N titles") and push. No pull request.
+4. Add posters: `python3 tools/posters.py movies.txt`. It keeps posters already in the file
+   and looks up the rest on Wikipedia (needs en.wikipedia.org allowed). If Wikipedia
+   rate-limits, it stops early; that is fine, the TV looks up missing posters itself.
+5. Commit to `main` ("movies: week of <date>, N titles") and push. No pull request.
 
 Out of season (January 7 – October 31) the list may stay as it is; just confirm it is valid.

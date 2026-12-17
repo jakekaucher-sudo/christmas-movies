@@ -2,7 +2,8 @@
 
 Christmas setup for the living-room Fire TV (Insignia 75", dumbtv home launcher).
 
-- `movies.txt`: every Christmas movie streaming on the TV's services this week, `Title | services`.
+- `movies.txt`: every Christmas movie streaming on the TV's services this week,
+  `Title | services | poster URL` (posters from Wikipedia via `tools/posters.py`).
   Rewritten weekly by a scheduled task following [UPDATE.md](UPDATE.md); the TV fetches it
   once a week.
 - `tv/christmas-magic.zip`: the one-command installer (Christmas home app with tile lights,

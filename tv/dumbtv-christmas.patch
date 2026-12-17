@@ -80,10 +80,10 @@ index 0000000..91ff0a3
 +</vector>
 diff --git a/launcher/src/tv/dumbtv/home/ChristmasMovies.java b/launcher/src/tv/dumbtv/home/ChristmasMovies.java
 new file mode 100644
-index 0000000..4937280
+index 0000000..bcd7b11
 --- /dev/null
 +++ b/launcher/src/tv/dumbtv/home/ChristmasMovies.java
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,241 @@
 +package tv.dumbtv.home;
 +
 +import android.app.Activity;
@@ -91,26 +91,40 @@ index 0000000..4937280
 +import android.app.AlertDialog;
 +import android.content.ActivityNotFoundException;
 +import android.content.Intent;
-+import android.graphics.drawable.StateListDrawable;
++import android.graphics.Color;
++import android.graphics.drawable.GradientDrawable;
 +import android.os.Bundle;
++import android.text.TextUtils;
++import android.view.Gravity;
 +import android.view.View;
 +import android.view.ViewGroup;
-+import android.view.Gravity;
++import android.widget.AdapterView;
++import android.widget.BaseAdapter;
++import android.widget.FrameLayout;
++import android.widget.GridView;
++import android.widget.ImageView;
 +import android.widget.LinearLayout;
-+import android.widget.ScrollView;
 +import android.widget.TextView;
 +import android.widget.Toast;
 +
 +import java.util.List;
 +
 +/**
-+ * The Christmas movies chip: every holiday movie A to Z, under a letter heading each. OK on a
-+ * title asks which of the installed streaming apps to look in (none asked when there is one).
++ * The Christmas movies chip: a poster grid of this week's holiday movies on the TV's own
++ * streaming apps, A to Z. OK on a poster asks which of those apps to look in (none asked when
++ * only one carries it).
 + */
 +public final class ChristmasMovies extends Activity {
++    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
 +    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
++    private static final int[] SHADES = {0xFF7A1F1F, 0xFF1F5A35, 0xFF6B4A12, 0xFF1D3B6B, 0xFF5A1F4F};
 +    private List<String[]> services;
++    private List<MovieNight.Movie> shown;
 +    private Config cfg;
++    private int cardW, posterH;
++    private View lifted;
++    private java.util.Map<String, String> posters = new java.util.HashMap<>();
++    private Cards cards;
 +
 +    @Override
 +    protected void onCreate(Bundle state) {
@@ -122,98 +136,176 @@ index 0000000..4937280
 +            if (!isDestroyed()) recreate();
 +        }));
 +
-+        ScrollView scroll = new ScrollView(this);
-+        scroll.setFocusable(false);
-+        scroll.setVerticalScrollBarEnabled(false);
-+        scroll.setBackgroundColor(0xFF0B1A12);
-+        LinearLayout list = new LinearLayout(this);
-+        list.setOrientation(LinearLayout.VERTICAL);
-+        list.setPadding(dp(56), dp(40), dp(56), dp(40));
-+        scroll.addView(list);
++        LinearLayout page = new LinearLayout(this);
++        page.setOrientation(LinearLayout.VERTICAL);
++        page.setBackgroundColor(0xFF0B1A12);
++        page.setPadding(dp(48), dp(32), dp(48), 0);
 +
 +        TextView title = Ui.text(this, 30, Ui.TEXT, Ui.LIGHT);
 +        title.setText("\uD83C\uDF84 Christmas movies");
-+        title.setPadding(dp(16), 0, 0, dp(6));
-+        list.addView(title);
++        title.setPadding(dp(8), 0, 0, dp(4));
++        page.addView(title);
 +
-+        TextView sub = Ui.text(this, 14, Ui.MUTED, Ui.MEDIUM);
 +        StringBuilder names = new StringBuilder();
 +        for (String[] s : services) names.append(names.length() == 0 ? "" : " \u00B7 ").append(s[1]);
-+        sub.setText(services.isEmpty()
-+                ? "No streaming apps found on this TV"
-+                : "Search your apps: " + names);
-+        sub.setPadding(dp(16), 0, 0, dp(20));
-+        list.addView(sub);
-+
 +        List<MovieNight.Movie> all = MovieNight.movies(this);
-+        List<MovieNight.Movie> shown = MovieNight.playable(all, MovieNight.names(services));
-+        if (shown != all) {
-+            sub.setText(shown.size() + " streaming this week on your apps: " + names);
-+        }
-+        char letter = 0;
-+        for (MovieNight.Movie movie : shown) {
-+            String key = MovieNight.sortKey(movie.title);
-+            char first = Character.toUpperCase(key.charAt(0));
-+            if (first != letter) {
-+                letter = first;
-+                TextView head = Ui.text(this, 13, 0xFFE8B04A, Ui.MEDIUM);
-+                head.setText(String.valueOf(letter));
-+                head.setPadding(dp(16), dp(14), 0, dp(4));
-+                list.addView(head);
-+            }
-+            list.addView(row(movie));
-+        }
++        shown = MovieNight.playable(all, MovieNight.names(services));
++        TextView sub = Ui.text(this, 14, Ui.MUTED, Ui.MEDIUM);
++        sub.setText(services.isEmpty() ? "No streaming apps found on this TV"
++                : shown != all ? shown.size() + " streaming this week on your apps: " + names
++                : "Search your apps: " + names);
++        sub.setPadding(dp(8), 0, 0, dp(14));
++        page.addView(sub);
 +
-+        setContentView(scroll);
++        cardW = dp(132);
++        posterH = cardW * 3 / 2;
++        GridView grid = new GridView(this);
++        grid.setColumnWidth(cardW);
++        grid.setNumColumns(GridView.AUTO_FIT);
++        grid.setStretchMode(GridView.STRETCH_SPACING_UNIFORM);
++        grid.setVerticalSpacing(dp(18));
++        grid.setHorizontalSpacing(dp(14));
++        grid.setClipToPadding(false);
++        grid.setClipChildren(false);
++        grid.setPadding(dp(8), dp(10), dp(8), dp(40));
++        grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
++        grid.setVerticalScrollBarEnabled(false);
++        posters = PosterIndex.known(this);
++        cards = new Cards();
++        grid.setAdapter(cards);
++        // Posters the weekly list lacks are looked up on Wikipedia once, in the background.
++        List<String> missing = new java.util.ArrayList<>();
++        for (MovieNight.Movie m : shown) if (m.poster == null) missing.add(m.title);
++        if (!missing.isEmpty()) {
++            new Thread(() -> {
++                if (PosterIndex.resolve(this, missing)) {
++                    java.util.Map<String, String> got = PosterIndex.known(this);
++                    runOnUiThread(() -> {
++                        if (isDestroyed()) return;
++                        posters = got;
++                        cards.notifyDataSetChanged();
++                    });
++                }
++            }, "poster-index").start();
++        }
++        grid.setOnItemClickListener((p, v, pos, id) -> choose(shown.get(pos)));
++        grid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
++            @Override
++            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
++                lift(v);
++            }
++
++            @Override
++            public void onNothingSelected(AdapterView<?> p) {
++                lift(null);
++            }
++        });
++        grid.setOnFocusChangeListener((v, has) -> lift(has ? grid.getSelectedView() : null));
++        page.addView(grid, new LinearLayout.LayoutParams(MATCH, 0, 1f));
++        setContentView(page);
++        grid.requestFocus();
 +    }
 +
-+    private View row(MovieNight.Movie movie) {
-+        LinearLayout row = new LinearLayout(this);
-+        row.setGravity(Gravity.CENTER_VERTICAL);
-+        row.setFocusable(true);
-+        row.setClickable(true);
-+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
-+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(640), WRAP);
-+        lp.bottomMargin = dp(2);
-+        row.setLayoutParams(lp);
-+        TextView name = Ui.text(this, 17, Ui.TEXT, Ui.MEDIUM);
-+        name.setText(movie.title);
-+        row.addView(name, new LinearLayout.LayoutParams(0, WRAP, 1f));
-+        if (!movie.on.isEmpty()) {
-+            StringBuilder on = new StringBuilder();
-+            for (String[] s : MovieNight.where(movie, services)) {
-+                if (movie.on.contains(s[1])) on.append(on.length() == 0 ? "" : " \u00B7 ").append(s[1]);
-+            }
-+            TextView where = Ui.text(this, 13, Ui.MUTED, Ui.MEDIUM);
-+            where.setText(on);
-+            where.setPadding(0, 0, dp(14), 0);
-+            row.addView(where);
++    /** The selected card grows a little and gets the accent ring; the last one goes back. */
++    private void lift(View v) {
++        if (lifted == v) return;
++        if (lifted != null) {
++            lifted.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
++            ((Card) lifted.getTag()).frame.setForeground(null);
 +        }
-+        TextView chevron = Ui.text(this, 16, Ui.MUTED, Ui.MEDIUM);
-+        chevron.setText("\u203A");
-+        row.addView(chevron);
-+        StateListDrawable bg = new StateListDrawable();
-+        bg.addState(new int[] {android.R.attr.state_focused},
-+                Ui.round((cfg.accent() & 0x00FFFFFF) | 0x33000000, dp(10)));
-+        bg.addState(new int[0], Ui.round(0x00000000, dp(10)));
-+        row.setBackground(bg);
-+        row.setOnClickListener(v -> choose(movie));
-+        return row;
++        lifted = v;
++        if (v != null) {
++            v.animate().scaleX(1.08f).scaleY(1.08f).setDuration(110).start();
++            GradientDrawable ring = new GradientDrawable();
++            ring.setCornerRadius(dp(8));
++            ring.setStroke(dp(3), cfg.accent());
++            ((Card) v.getTag()).frame.setForeground(ring);
++        }
++    }
++
++    private static final class Card {
++        FrameLayout frame;
++        ImageView poster;
++        TextView fallback, name, where;
++    }
++
++    private final class Cards extends BaseAdapter {
++        @Override
++        public int getCount() {
++            return shown.size();
++        }
++
++        @Override
++        public Object getItem(int i) {
++            return shown.get(i);
++        }
++
++        @Override
++        public long getItemId(int i) {
++            return i;
++        }
++
++        @Override
++        public View getView(int i, View old, ViewGroup parent) {
++            Card c;
++            View v = old;
++            if (v == null) {
++                c = new Card();
++                LinearLayout col = new LinearLayout(ChristmasMovies.this);
++                col.setOrientation(LinearLayout.VERTICAL);
++                c.frame = new FrameLayout(ChristmasMovies.this);
++                c.fallback = Ui.text(ChristmasMovies.this, 15, Ui.TEXT, Ui.MEDIUM);
++                c.fallback.setGravity(Gravity.CENTER);
++                c.fallback.setPadding(dp(10), dp(10), dp(10), dp(10));
++                c.frame.addView(c.fallback, new FrameLayout.LayoutParams(MATCH, MATCH));
++                c.poster = new ImageView(ChristmasMovies.this);
++                c.poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
++                c.frame.addView(c.poster, new FrameLayout.LayoutParams(MATCH, MATCH));
++                c.frame.setClipToOutline(true);
++                col.addView(c.frame, new LinearLayout.LayoutParams(cardW, posterH));
++                c.name = Ui.text(ChristmasMovies.this, 13, Ui.TEXT, Ui.MEDIUM);
++                c.name.setMaxLines(2);
++                c.name.setEllipsize(TextUtils.TruncateAt.END);
++                c.name.setPadding(dp(2), dp(8), dp(2), 0);
++                col.addView(c.name, new LinearLayout.LayoutParams(cardW, WRAP));
++                c.where = Ui.text(ChristmasMovies.this, 11, Ui.MUTED, Ui.MEDIUM);
++                c.where.setSingleLine(true);
++                c.where.setEllipsize(TextUtils.TruncateAt.END);
++                c.where.setPadding(dp(2), dp(2), dp(2), 0);
++                col.addView(c.where, new LinearLayout.LayoutParams(cardW, WRAP));
++                col.setTag(c);
++                v = col;
++            } else {
++                c = (Card) v.getTag();
++                if (v == lifted) lift(null);
++            }
++            MovieNight.Movie m = shown.get(i);
++            c.frame.setBackground(Ui.round(SHADES[Math.abs(m.title.hashCode()) % SHADES.length], dp(8)));
++            c.fallback.setText(m.title);
++            c.name.setText(m.title);
++            StringBuilder on = new StringBuilder();
++            for (String[] s : services) {
++                if (m.on.contains(s[1])) on.append(on.length() == 0 ? "" : " \u00B7 ").append(s[1]);
++            }
++            c.where.setText(on);
++            Posters.load(c.poster, m.poster != null ? m.poster : posters.get(m.title), cardW);
++            return v;
++        }
 +    }
 +
 +    private void choose(MovieNight.Movie m) {
 +        String movie = m.title;
-+        List<String[]> services = MovieNight.where(m, this.services);
-+        if (services.isEmpty()) {
++        List<String[]> in = MovieNight.where(m, services);
++        if (in.isEmpty()) {
 +            Toast.makeText(this, "No streaming apps found on this TV", Toast.LENGTH_LONG).show();
-+        } else if (services.size() == 1) {
-+            open(movie, services.get(0));
++        } else if (in.size() == 1) {
++            open(movie, in.get(0));
 +        } else {
-+            CharSequence[] names = new CharSequence[services.size()];
-+            for (int i = 0; i < names.length; i++) names[i] = services.get(i)[1];
++            CharSequence[] names = new CharSequence[in.size()];
++            for (int i = 0; i < names.length; i++) names[i] = in.get(i)[1];
 +            new AlertDialog.Builder(this, Ui.DIALOG)
 +                    .setTitle(movie)
-+                    .setItems(names, (d, which) -> open(movie, services.get(which)))
++                    .setItems(names, (d, which) -> open(movie, in.get(which)))
 +                    .show();
 +        }
 +    }
@@ -294,10 +386,10 @@ index 895b8e1..752ab07 100644
          try {
 diff --git a/launcher/src/tv/dumbtv/home/MovieNight.java b/launcher/src/tv/dumbtv/home/MovieNight.java
 new file mode 100644
-index 0000000..7576d60
+index 0000000..b0153d7
 --- /dev/null
 +++ b/launcher/src/tv/dumbtv/home/MovieNight.java
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,335 @@
 +package tv.dumbtv.home;
 +
 +import android.app.SearchManager;
@@ -432,10 +524,17 @@ index 0000000..7576d60
 +        final String title;
 +        /** Services carrying it this week; empty when unknown (the built-in list). */
 +        final List<String> on;
++        /** Poster image URL, or null. */
++        final String poster;
 +
 +        Movie(String title, List<String> on) {
++            this(title, on, null);
++        }
++
++        Movie(String title, List<String> on, String poster) {
 +            this.title = title;
 +            this.on = on;
++            this.poster = poster;
 +        }
 +    }
 +
@@ -464,16 +563,18 @@ index 0000000..7576d60
 +        for (String line; (line = r.readLine()) != null; ) {
 +            line = line.trim();
 +            if (line.isEmpty() || line.startsWith("#")) continue;
-+            int bar = line.indexOf('|');
-+            String title = (bar < 0 ? line : line.substring(0, bar)).trim();
++            // Title | services | poster URL (the last two optional)
++            String[] f = line.split("\\|", -1);
++            String title = f[0].trim();
 +            if (title.isEmpty() || !seen.add(title.toLowerCase(java.util.Locale.ROOT))) continue;
 +            List<String> on = new ArrayList<>();
-+            if (bar >= 0) {
-+                for (String s : line.substring(bar + 1).split(",")) {
++            if (f.length > 1) {
++                for (String s : f[1].split(",")) {
 +                    if (!s.trim().isEmpty()) on.add(s.trim());
 +                }
 +            }
-+            out.add(new Movie(title, on));
++            String poster = f.length > 2 ? f[2].trim() : "";
++            out.add(new Movie(title, on, poster.startsWith("https://") ? poster : null));
 +        }
 +        return out;
 +    }
@@ -622,6 +723,384 @@ index 0000000..7576d60
 +
 +    private static boolean claims(PackageManager pm, Intent i) {
 +        return !pm.queryIntentActivities(i, 0).isEmpty();
++    }
++}
+diff --git a/launcher/src/tv/dumbtv/home/PosterIndex.java b/launcher/src/tv/dumbtv/home/PosterIndex.java
+new file mode 100644
+index 0000000..b0f0308
+--- /dev/null
++++ b/launcher/src/tv/dumbtv/home/PosterIndex.java
+@@ -0,0 +1,266 @@
++package tv.dumbtv.home;
++
++import android.content.Context;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.io.BufferedReader;
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.InputStreamReader;
++import java.io.OutputStream;
++import java.io.OutputStreamWriter;
++import java.io.Writer;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.net.URLEncoder;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/**
++ * Poster URLs for movies the weekly list gives none for, found on Wikipedia by the TV itself:
++ * each title is tried as written, then as "Title (film)", "(TV film)", "(TV special)" and
++ * recent "(YEAR film)" pages, 50 titles to a request. A page counts only when its short
++ * description or suffix calls it a film, movie or special (and the year matches a title
++ * like "Scrooge (1951)"). Found URLs are kept for good; titles with none are retried weekly.
++ */
++final class PosterIndex {
++    private static final String API = "https://en.wikipedia.org/w/api.php";
++    private static final String FILE = "poster-index.txt";
++    private static final String TRIED = "poster-index.tried";
++    private static final long WEEK_MS = 6L * 24 * 60 * 60 * 1000;
++    private static final Pattern KIND = Pattern.compile("\\b(film|movie|special|animated|telefilm)\\b",
++            Pattern.CASE_INSENSITIVE);
++    private static final Pattern YEAR = Pattern.compile("\\s*\\((\\d{4})\\)\\s*$");
++    private static final Pattern SUFFIX = Pattern.compile("\\(([^)]*)\\)\\s*$");
++
++    private PosterIndex() {}
++
++    /** title -> poster URL, as far as known now (no network). */
++    static Map<String, String> known(Context c) {
++        Map<String, String> out = new HashMap<>();
++        File f = new File(c.getFilesDir(), FILE);
++        if (!f.isFile()) return out;
++        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f),
++                StandardCharsets.UTF_8))) {
++            for (String line; (line = r.readLine()) != null; ) {
++                int tab = line.indexOf('\t');
++                if (tab > 0 && line.startsWith("https://", tab + 1)) {
++                    out.put(line.substring(0, tab), line.substring(tab + 1));
++                }
++            }
++        } catch (IOException e) {
++            out.clear();
++        }
++        return out;
++    }
++
++    /**
++     * Looks up the titles that have no poster yet (blocking: call off the UI thread). True
++     * when it found any new ones. Titles still without one are not tried again for a week.
++     */
++    static boolean resolve(Context c, List<String> titles) {
++        Map<String, String> have = known(c);
++        List<String> need = new ArrayList<>();
++        for (String t : titles) if (!have.containsKey(t)) need.add(t);
++        File tried = new File(c.getFilesDir(), TRIED);
++        if (need.isEmpty()) return false;
++        if (tried.isFile() && System.currentTimeMillis() - tried.lastModified() < WEEK_MS
++                && read(tried).containsAll(need)) {
++            return false;
++        }
++        Map<String, String> found = new HashMap<>();
++        try {
++            for (int round = 0; round < 7; round++) {
++                Map<String, String[]> ask = new LinkedHashMap<>(); // page title -> {movie, year}
++                for (String t : need) {
++                    if (found.containsKey(t)) continue;
++                    List<String> v = variants(t);
++                    if (round < v.size() - 1) ask.put(v.get(round + 1), new String[] {t, v.get(0)});
++                }
++                if (ask.isEmpty()) break;
++                List<String> names = new ArrayList<>(ask.keySet());
++                for (int i = 0; i < names.size(); i += 50) {
++                    Map<String, JSONObject> pages = batch(names.subList(i, Math.min(i + 50, names.size())));
++                    for (Map.Entry<String, JSONObject> e : pages.entrySet()) {
++                        String[] want = ask.get(e.getKey());
++                        String src = good(e.getValue(), want[1]);
++                        if (src != null && !found.containsKey(want[0])) found.put(want[0], src);
++                    }
++                }
++            }
++            // Pages named "Title (2019 film)" and the like: one search each, for what is left.
++            for (String t : need) {
++                if (found.containsKey(t)) continue;
++                String src = search(t);
++                if (src != null) found.put(t, src);
++                Thread.sleep(300);
++            }
++        } catch (IOException | JSONException | RuntimeException | InterruptedException e) {
++            // Offline or refused: keep what was found; the rest is tried on a later visit.
++        }
++        if (!found.isEmpty()) {
++            have.putAll(found);
++            try (Writer w = new OutputStreamWriter(new FileOutputStream(new File(c.getFilesDir(), FILE)),
++                    StandardCharsets.UTF_8)) {
++                for (Map.Entry<String, String> e : have.entrySet()) {
++                    w.write(e.getKey() + "\t" + e.getValue() + "\n");
++                }
++            } catch (IOException e) {
++                return false;
++            }
++        }
++        try (Writer w = new OutputStreamWriter(new FileOutputStream(tried), StandardCharsets.UTF_8)) {
++            for (String t : need) if (!found.containsKey(t)) w.write(t + "\n");
++        } catch (IOException e) {
++            // Only means a retry sooner.
++        }
++        return !found.isEmpty();
++    }
++
++    /** {year or "", page title to try first, then the others}. */
++    private static List<String> variants(String title) {
++        List<String> v = new ArrayList<>();
++        Matcher m = YEAR.matcher(title);
++        if (m.find()) {
++            String year = m.group(1), bare = title.substring(0, m.start());
++            v.add(year);
++            v.add(bare + " (" + year + " film)");
++            v.add(bare + " (" + year + " TV film)");
++            v.add(bare);
++        } else {
++            v.add("");
++            v.add(title);
++            v.add(title + " (film)");
++            v.add(title + " (TV film)");
++            v.add(title + " (TV special)");
++            v.add(title + " (2024 film)");
++            v.add(title + " (2025 film)");
++            v.add(title + " (2026 film)");
++        }
++        return v;
++    }
++
++    private static String good(JSONObject page, String year) {
++        String desc = page.optString("description", "");
++        Matcher s = SUFFIX.matcher(page.optString("title", ""));
++        String tag = desc + " " + (s.find() ? s.group(1) : "");
++        if (!KIND.matcher(tag).find() || desc.toLowerCase(Locale.ROOT).contains("disambiguation")) return null;
++        if (!year.isEmpty() && !tag.contains(year)) return null;
++        JSONObject thumb = page.optJSONObject("thumbnail");
++        String src = thumb == null ? "" : thumb.optString("source", "");
++        int q = src.indexOf('?');
++        if (q > 0) src = src.substring(0, q);
++        return src.startsWith("https://") && !src.toLowerCase(Locale.ROOT).endsWith(".svg.png") ? src : null;
++    }
++
++    /** The best search hit whose page name (without its suffix) is the title. */
++    private static String search(String title) throws IOException, JSONException {
++        List<String> v = variants(title);
++        String year = v.get(0);
++        String bare = YEAR.matcher(title).replaceFirst("");
++        String body = "action=query&format=json&formatversion=2&redirects=1&prop=pageimages%7Cdescription"
++                + "&piprop=thumbnail&pithumbsize=400&pilicense=any&generator=search&gsrlimit=6&gsrsearch="
++                + URLEncoder.encode((bare + " " + year + " film").replace("  ", " "), "UTF-8");
++        JSONObject q = post(body);
++        JSONArray a = q == null ? null : q.optJSONArray("pages");
++        String best = null;
++        int bestIndex = Integer.MAX_VALUE;
++        for (int i = 0; a != null && i < a.length(); i++) {
++            JSONObject p = a.getJSONObject(i);
++            String name = p.optString("title").replaceFirst("\\s*\\([^)]*\\)\\s*$", "");
++            if (!norm(name).equals(norm(bare))) continue;
++            String src = good(p, year);
++            int index = p.optInt("index", 99);
++            if (src != null && index < bestIndex) {
++                best = src;
++                bestIndex = index;
++            }
++        }
++        return best;
++    }
++
++    private static String norm(String t) {
++        String s = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFKD)
++                .replaceAll("[^\\p{ASCII}]", "").toLowerCase(Locale.ROOT).replace("&", " and ");
++        s = s.replaceFirst("^(the|a|an)\\s+", "").replaceAll("[^a-z0-9]+", " ");
++        return s.trim();
++    }
++
++    /** Asked title -> its page (after redirects), for the titles that have a page. */
++    private static Map<String, JSONObject> batch(List<String> names) throws IOException, JSONException {
++        StringBuilder titles = new StringBuilder();
++        for (String n : names) titles.append(titles.length() == 0 ? "" : "|").append(n);
++        String body = "action=query&format=json&formatversion=2&redirects=1&prop=pageimages%7Cdescription"
++                + "&piprop=thumbnail&pithumbsize=400&pilicense=any&titles=" + URLEncoder.encode(titles.toString(), "UTF-8");
++        JSONObject q = post(body);
++        Map<String, JSONObject> out = new HashMap<>();
++        if (q == null) return out;
++        Map<String, String> alias = new HashMap<>();
++        for (String k : new String[] {"normalized", "redirects"}) {
++            JSONArray a = q.optJSONArray(k);
++            for (int i = 0; a != null && i < a.length(); i++) {
++                alias.put(a.getJSONObject(i).getString("from"), a.getJSONObject(i).getString("to"));
++            }
++        }
++        Map<String, JSONObject> pages = new HashMap<>();
++        JSONArray a = q.optJSONArray("pages");
++        for (int i = 0; a != null && i < a.length(); i++) {
++            JSONObject p = a.getJSONObject(i);
++            if (!p.optBoolean("missing")) pages.put(p.optString("title"), p);
++        }
++        for (String n : names) {
++            String t = n;
++            for (int hops = 0; alias.containsKey(t) && hops < 4; hops++) t = alias.get(t);
++            if (pages.containsKey(t)) out.put(n, pages.get(t));
++        }
++        return out;
++    }
++
++    private static JSONObject post(String body) throws IOException, JSONException {
++        HttpURLConnection http = (HttpURLConnection) new URL(API).openConnection();
++        http.setConnectTimeout(8000);
++        http.setReadTimeout(15000);
++        http.setDoOutput(true);
++        http.setRequestProperty("User-Agent", "dumbtv-home/1.0 (Christmas movies poster grid)");
++        http.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
++        try {
++            try (OutputStream out = http.getOutputStream()) {
++                out.write(body.getBytes(StandardCharsets.UTF_8));
++            }
++            if (http.getResponseCode() != 200) throw new IOException("http " + http.getResponseCode());
++            ByteArrayOutputStream raw = new ByteArrayOutputStream();
++            try (InputStream in = http.getInputStream()) {
++                byte[] buf = new byte[16384];
++                for (int n; (n = in.read(buf)) > 0; ) raw.write(buf, 0, n);
++            }
++            return new JSONObject(new String(raw.toByteArray(), StandardCharsets.UTF_8)).optJSONObject("query");
++        } finally {
++            http.disconnect();
++        }
++    }
++
++    private static List<String> read(File f) {
++        List<String> out = new ArrayList<>();
++        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f),
++                StandardCharsets.UTF_8))) {
++            for (String line; (line = r.readLine()) != null; ) out.add(line);
++        } catch (IOException e) {
++            out.clear();
++        }
++        return out;
++    }
++}
+diff --git a/launcher/src/tv/dumbtv/home/Posters.java b/launcher/src/tv/dumbtv/home/Posters.java
+new file mode 100644
+index 0000000..bdcfcbb
+--- /dev/null
++++ b/launcher/src/tv/dumbtv/home/Posters.java
+@@ -0,0 +1,100 @@
++package tv.dumbtv.home;
++
++import android.content.Context;
++import android.graphics.Bitmap;
++import android.graphics.BitmapFactory;
++import android.util.LruCache;
++import android.widget.ImageView;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++
++/**
++ * Movie posters for the Christmas movies grid: fetched once into the app's cache folder,
++ * decoded small (RGB_565, about the card's size) and kept in a memory cache sized for a TV
++ * with little RAM. An ImageView is tagged with the URL it wants, so a recycled card never
++ * shows a poster meant for its earlier movie.
++ */
++final class Posters {
++    private static final ExecutorService POOL = Executors.newFixedThreadPool(2);
++    private static final LruCache<String, Bitmap> MEMORY =
++            new LruCache<String, Bitmap>((int) Math.min(Runtime.getRuntime().maxMemory() / 10, 24L << 20)) {
++                @Override
++                protected int sizeOf(String key, Bitmap b) {
++                    return b.getByteCount();
++                }
++            };
++
++    private Posters() {}
++
++    static void load(ImageView view, String url, int width) {
++        view.setTag(url);
++        view.setImageDrawable(null);
++        if (url == null) return;
++        Bitmap hit = MEMORY.get(url);
++        if (hit != null) {
++            view.setImageBitmap(hit);
++            return;
++        }
++        Context app = view.getContext().getApplicationContext();
++        POOL.execute(() -> {
++            Bitmap b = fetch(app, url, width);
++            if (b == null) return;
++            MEMORY.put(url, b);
++            view.post(() -> {
++                if (url.equals(view.getTag())) view.setImageBitmap(b);
++            });
++        });
++    }
++
++    private static Bitmap fetch(Context c, String url, int width) {
++        File dir = new File(c.getCacheDir(), "posters");
++        File f = new File(dir, Integer.toHexString(url.hashCode()) + ".jpg");
++        try {
++            if (!f.isFile()) {
++                if (!dir.isDirectory() && !dir.mkdirs()) return null;
++                HttpURLConnection http = (HttpURLConnection) new URL(url).openConnection();
++                http.setConnectTimeout(8000);
++                http.setReadTimeout(10000);
++                try {
++                    if (http.getResponseCode() != 200) return null;
++                    ByteArrayOutputStream body = new ByteArrayOutputStream();
++                    try (InputStream in = http.getInputStream()) {
++                        byte[] buf = new byte[16384];
++                        for (int n; (n = in.read(buf)) > 0 && body.size() < 2 << 20; ) body.write(buf, 0, n);
++                    }
++                    File tmp = new File(dir, f.getName() + ".tmp");
++                    try (OutputStream out = new FileOutputStream(tmp)) {
++                        out.write(body.toByteArray());
++                    }
++                    if (!tmp.renameTo(f)) return null;
++                } finally {
++                    http.disconnect();
++                }
++            }
++            BitmapFactory.Options o = new BitmapFactory.Options();
++            o.inJustDecodeBounds = true;
++            BitmapFactory.decodeFile(f.getPath(), o);
++            if (o.outWidth <= 0) {
++                if (!f.delete()) return null;
++                return null;
++            }
++            int sample = 1;
++            while (o.outWidth / (sample * 2) >= width) sample *= 2;
++            o = new BitmapFactory.Options();
++            o.inSampleSize = sample;
++            o.inPreferredConfig = Bitmap.Config.RGB_565;
++            return BitmapFactory.decodeFile(f.getPath(), o);
++        } catch (IOException | RuntimeException | OutOfMemoryError e) {
++            return null;
++        }
 +    }
 +}
 diff --git a/launcher/src/tv/dumbtv/home/Tile.java b/launcher/src/tv/dumbtv/home/Tile.java
